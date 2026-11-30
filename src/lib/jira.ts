@@ -10,9 +10,9 @@ function getAuthHeaders(settings: AppSettings): Record<string, string> {
     'Accept': 'application/json',
   };
 
-  if (settings.authType === 'pat' && settings.personalAccessToken) {
+  if (settings.jiraFlavor !== 'cloud' && settings.authType === 'pat' && settings.personalAccessToken) {
     headers['Authorization'] = `Bearer ${settings.personalAccessToken.trim()}`;
-  } else if (settings.authType === 'basic' && (settings.username || settings.passwordOrToken)) {
+  } else if ((settings.jiraFlavor === 'cloud' || settings.authType === 'basic') && (settings.username || settings.passwordOrToken)) {
     const creds = Buffer.from(
       `${settings.username.trim()}:${settings.passwordOrToken.trim()}`
     ).toString('base64');
@@ -36,6 +36,52 @@ async function fetchWithTls(url: string, options: RequestInit, allowInsecureTls:
     }
   }
   return await fetch(url, options);
+}
+
+/**
+ * Test Jira connection and authentication via /myself endpoint
+ */
+export async function testJiraConnection(
+  settings: AppSettings
+): Promise<{ success: boolean; user?: string; error?: string }> {
+  if (!settings.jiraBaseUrl) {
+    return { success: false, error: 'Jira URL is not configured' };
+  }
+
+  const cleanBaseUrl = settings.jiraBaseUrl.replace(/\/+$/, '');
+  const apiVersion = settings.jiraFlavor === 'cloud' ? '3' : '2';
+  const url = `${cleanBaseUrl}/rest/api/${apiVersion}/myself`;
+
+  try {
+    const headers = getAuthHeaders(settings);
+    const res = await fetchWithTls(
+      url,
+      {
+        method: 'GET',
+        headers,
+      },
+      settings.allowInsecureTls
+    );
+
+    if (res.status === 200) {
+      const data = await res.json();
+      const user = data?.displayName || data?.emailAddress || data?.name || 'Authenticated User';
+      return { success: true, user };
+    } else if (res.status === 401 || res.status === 403) {
+      return {
+        success: false,
+        error: `Authentication failed (${res.status}). Check your credentials/token.`,
+      };
+    } else {
+      const errText = await res.text();
+      return {
+        success: false,
+        error: `Jira error (${res.status}): ${errText.slice(0, 120)}`,
+      };
+    }
+  } catch (err: any) {
+    return { success: false, error: err.message || 'Network error connecting to Jira' };
+  }
 }
 
 /**

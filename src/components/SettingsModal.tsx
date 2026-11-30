@@ -21,8 +21,8 @@ export default function SettingsModal({
   const [form, setForm] = useState<AppSettings>({
     ...initialSettings,
     jiraFlavor: initialSettings.jiraFlavor || 'server',
-    timezone: initialSettings.timezone || 'Asia/Riyadh',
-    timezoneLabel: initialSettings.timezoneLabel || 'Saudi Arabia (KSA / GMT+3)',
+    timezone: initialSettings.timezone || 'UTC',
+    timezoneLabel: initialSettings.timezoneLabel || 'UTC / Universal Time (GMT+0)',
   });
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -37,38 +37,36 @@ export default function SettingsModal({
     setTesting(true);
     setTestResult({ status: 'idle' });
     try {
-      const keyToTest = form.defaultJiraKey || 'TEST-1';
-      // Temporarily save to backend so validate-key uses current inputs
-      await fetch('/api/settings', {
+      const res = await fetch('/api/test-connection', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(form),
       });
-
-      const res = await fetch('/api/validate-key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ key: keyToTest }),
-      });
       const data = await res.json();
 
-      if (data.valid) {
-        setTestResult({
-          status: 'success',
-          message: `Connected successfully! Key '${keyToTest}' validated: "${data.summary}"`,
-        });
-      } else {
-        if (data.error && data.error.includes('not found in Jira')) {
+      if (data.success) {
+        const userPart = data.user ? ` as ${data.user}` : '';
+        if (data.keyValidation?.valid) {
           setTestResult({
             status: 'success',
-            message: `Connected to Jira successfully! (Note: sample key '${keyToTest}' does not exist, but authentication reached Jira).`,
+            message: `Connected${userPart}! Default key '${data.keyValidation.key}' validated: "${data.keyValidation.summary}"`,
+          });
+        } else if (data.keyValidation && !data.keyValidation.valid) {
+          setTestResult({
+            status: 'success',
+            message: `Authenticated${userPart}, but default key '${data.keyValidation.key}' check returned: ${data.keyValidation.error}`,
           });
         } else {
           setTestResult({
-            status: 'error',
-            message: data.error || 'Connection failed.',
+            status: 'success',
+            message: `Connected and authenticated${userPart}!`,
           });
         }
+      } else {
+        setTestResult({
+          status: 'error',
+          message: data.error || 'Connection failed.',
+        });
       }
     } catch (err: any) {
       setTestResult({
@@ -166,7 +164,7 @@ export default function SettingsModal({
             </label>
             <div className="relative">
               <select
-                value={form.timezone || 'Asia/Riyadh'}
+                value={form.timezone || 'UTC'}
                 onChange={(e) => {
                   const selected = COMMON_TIMEZONES.find((tz) => tz.value === e.target.value);
                   setForm({
