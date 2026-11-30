@@ -1,0 +1,17 @@
+version: '3.8'
+
+services:
+  tempo-logger:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: tempo-logger
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      # Mount data folder on host for persistence across container restarts
+      - ./data:/app/data
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
