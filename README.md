@@ -2,6 +2,8 @@
 
 A fast, lightweight, and modern local web application for capturing ongoing daily work and logging it directly to your **Tempo / Jira Enterprise Server (Data Center)** or **Jira / Tempo Cloud**.
 
+![Tempo Logger Main UI](docs/screenshot-main.png)
+
 ---
 
 ## Key Features
@@ -11,7 +13,7 @@ A fast, lightweight, and modern local web application for capturing ongoing dail
    - **Single Jira Reference Key:** Pre-populated automatically with your configured default key (e.g. `PROJ-101`).
    - **Background Key Validation:** Automatically validates keys against Jira Server or Cloud in the background. Valid keys show a green checkmark and issue summary title; non-existent keys display a **distinct red border and error tooltip**.
    - **Work Description:** Text description attached to each entry.
-   - **Configurable Timezone:** Select your local timezone (e.g. KSA GMT+3, UAE GMT+4, UTC, US Eastern/Pacific, Europe, etc.). Dates and Jira worklog timestamps automatically reflect this timezone.
+   - **Configurable Timezone:** Select your local timezone (e.g. UTC, US Eastern/Pacific, Europe, etc.). Dates and Jira worklog timestamps automatically reflect this timezone.
 2. **Explicit Sequential Submission & Live Tick Marks:**
    - Work items are **only logged upon clicking "Log to Tempo"**.
    - Items are submitted **one by one**, displaying a **live green tick mark (`Logged ✓`)** and locking each row immediately upon success.
@@ -69,6 +71,8 @@ PORT=8080 docker compose up -d --build
 3. Select your **Timezone** (e.g. *US Eastern*, *Australia*, *UTC*, etc.).
 4. Enter your **Default Jira Reference Key** (e.g. `DEV-101`).
 5. Click **Test Connection**, then **Save Settings**.
+
+![Jira & Tempo Configuration Modal](docs/screenshot-settings.png)
 
 ---
 

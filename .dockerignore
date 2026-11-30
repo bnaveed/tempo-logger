@@ -4,4 +4,5 @@ node_modules
 .gitignore
 *.log
 data/
+docs/
 README.md
