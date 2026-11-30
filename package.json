@@ -1,6 +1,12 @@
 {
   "name": "tempo-logger",
   "version": "1.0.0",
+  "description": "Lightweight local web app for capturing daily work and logging worklogs to Jira Server/Data Center and Jira Cloud.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bnaveed/tempo-logger"
+  },
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -11,7 +17,7 @@
   "dependencies": {
     "clsx": "^2.1.1",
     "lucide-react": "^0.468.0",
-    "next": "14.2.24",
+    "next": "14.2.35",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tailwind-merge": "^2.5.5"
@@ -22,7 +28,7 @@
     "@types/react-dom": "^18.3.1",
     "autoprefixer": "^10.4.20",
     "eslint": "^8.57.1",
-    "eslint-config-next": "14.2.24",
+    "eslint-config-next": "14.2.35",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.2"
