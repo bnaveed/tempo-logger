@@ -39,6 +39,42 @@ async function fetchWithTls(url: string, options: RequestInit, allowInsecureTls:
 }
 
 /**
+ * Check whether the configured Jira server is reachable (with a short timeout)
+ */
+export async function checkJiraServerReachable(
+  settings: AppSettings
+): Promise<{ online: boolean; error?: string }> {
+  if (!settings.jiraBaseUrl) {
+    return { online: false, error: 'Jira URL is not configured' };
+  }
+
+  const cleanBaseUrl = settings.jiraBaseUrl.replace(/\/+$/, '');
+  const apiVersion = settings.jiraFlavor === 'cloud' ? '3' : '2';
+  const url = `${cleanBaseUrl}/rest/api/${apiVersion}/myself`;
+
+  try {
+    const headers = getAuthHeaders(settings);
+    const res = await fetchWithTls(
+      url,
+      {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(5000),
+      },
+      settings.allowInsecureTls
+    );
+
+    if (res.status >= 500) {
+      return { online: false, error: `Server error (${res.status})` };
+    }
+
+    return { online: true };
+  } catch (err: any) {
+    return { online: false, error: err.message || 'Server unreachable' };
+  }
+}
+
+/**
  * Test Jira connection and authentication via /myself endpoint
  */
 export async function testJiraConnection(
@@ -123,12 +159,15 @@ export async function validateJiraIssueKey(
       return { valid: false, key: cleanKey, error: `Issue '${cleanKey}' not found in Jira` };
     } else if (res.status === 401 || res.status === 403) {
       return { valid: false, key: cleanKey, error: `Authentication failed (${res.status}). Check credentials.` };
+    } else if (res.status >= 500) {
+      const errText = await res.text();
+      return { valid: false, key: cleanKey, error: `Jira error (${res.status}): ${errText.slice(0, 100)}`, unreachable: true };
     } else {
       const errText = await res.text();
       return { valid: false, key: cleanKey, error: `Jira error (${res.status}): ${errText.slice(0, 100)}` };
     }
   } catch (err: any) {
-    return { valid: false, key: cleanKey, error: err.message || 'Network error connecting to Jira' };
+    return { valid: false, key: cleanKey, error: err.message || 'Network error connecting to Jira', unreachable: true };
   }
 }
 

@@ -31,6 +31,7 @@ export interface JiraValidateResponse {
   key: string;
   summary?: string;
   error?: string;
+  unreachable?: boolean;
 }
 
 export interface LogResult {

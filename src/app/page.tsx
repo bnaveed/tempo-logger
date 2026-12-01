@@ -18,10 +18,22 @@ import {
   Globe,
   Cloud,
   Server,
+  WifiOff,
 } from 'lucide-react';
 import { WorkItem, AppSettings } from '@/lib/types';
 import { getTodayDateInTimezone } from '@/lib/time';
 import SettingsModal from '@/components/SettingsModal';
+
+const ONLINE_CHECK_INTERVAL_MS = 3 * 60 * 1000; // Check every 3 minutes
+
+function getServerHostname(url?: string): string {
+  if (!url) return 'Not configured';
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
 
 export default function HomePage() {
   const [items, setItems] = useState<WorkItem[]>([]);
@@ -38,16 +50,68 @@ export default function HomePage() {
   // Time in configured timezone for live header display
   const [currentDate, setCurrentDate] = useState<string>('');
 
-  // Fetch initial data
+  // Server reachability / offline mode state
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const isOnlineRef = useRef<boolean>(true);
+  const [isCheckingServer, setIsCheckingServer] = useState<boolean>(false);
+  const [lastServerCheck, setLastServerCheck] = useState<string | null>(null);
+
+  // Validation debounce tracker
+  const validationTimeouts = useRef<Record<string, NodeJS.Timeout>>({});
+
+  const clearAllValidationTimeouts = useCallback(() => {
+    Object.values(validationTimeouts.current).forEach((t) => clearTimeout(t));
+    validationTimeouts.current = {};
+  }, []);
+
+  const checkServerStatus = useCallback(async (): Promise<boolean> => {
+    setIsCheckingServer(true);
+    try {
+      const res = await fetch('/api/server-status', { cache: 'no-store' });
+      const data = await res.json();
+      const online = Boolean(data.online);
+      isOnlineRef.current = online;
+      setIsOnline(online);
+      setLastServerCheck(new Date().toLocaleTimeString());
+      if (!online) {
+        clearAllValidationTimeouts();
+      }
+      return online;
+    } catch {
+      isOnlineRef.current = false;
+      setIsOnline(false);
+      setLastServerCheck(new Date().toLocaleTimeString());
+      clearAllValidationTimeouts();
+      return false;
+    } finally {
+      setIsCheckingServer(false);
+    }
+  }, [clearAllValidationTimeouts]);
+
+  // Fetch initial data & server status
   useEffect(() => {
     async function init() {
       try {
-        const [settingsRes, itemsRes] = await Promise.all([
+        const [settingsRes, itemsRes, serverStatusRes] = await Promise.all([
           fetch('/api/settings'),
           fetch('/api/items'),
+          fetch('/api/server-status', { cache: 'no-store' }).catch(() => null),
         ]);
         const settingsData: AppSettings = await settingsRes.json();
         const itemsData = await itemsRes.json();
+
+        let online = false;
+        if (serverStatusRes) {
+          try {
+            const statusData = await serverStatusRes.json();
+            online = Boolean(statusData.online);
+          } catch {
+            online = false;
+          }
+        }
+        isOnlineRef.current = online;
+        setIsOnline(online);
+        setLastServerCheck(new Date().toLocaleTimeString());
 
         setSettings(settingsData);
         const tz = settingsData.timezone || 'Asia/Riyadh';
@@ -68,7 +132,9 @@ export default function HomePage() {
             logStatus: 'idle',
           };
           setItems([defaultItem]);
-          validateKey(defaultItem.id, initialKey);
+          if (online) {
+            validateKey(defaultItem.id, initialKey);
+          }
         }
       } catch (err) {
         console.error('Initialization error:', err);
@@ -78,7 +144,17 @@ export default function HomePage() {
     }
 
     init();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Periodic background server reachability check (every few minutes)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      checkServerStatus();
+    }, ONLINE_CHECK_INTERVAL_MS);
+
+    return () => clearInterval(interval);
+  }, [checkServerStatus]);
 
   // Debounced auto-save items to backend
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -93,10 +169,12 @@ export default function HomePage() {
     }, 400);
   }, []);
 
-  // Validation debounce tracker
-  const validationTimeouts = useRef<Record<string, NodeJS.Timeout>>({});
-
   const validateKey = useCallback((itemId: string, key: string) => {
+    // Skip key validation completely in offline mode
+    if (!isOnlineRef.current) {
+      return;
+    }
+
     const cleanKey = key.trim().toUpperCase();
     if (!cleanKey) {
       setItems((prev) =>
@@ -122,6 +200,17 @@ export default function HomePage() {
     }
 
     validationTimeouts.current[itemId] = setTimeout(async () => {
+      if (!isOnlineRef.current) {
+        setItems((prev) =>
+          prev.map((it) =>
+            it.id === itemId && it.validationStatus === 'validating'
+              ? { ...it, validationStatus: 'idle', errorMessage: undefined }
+              : it
+          )
+        );
+        return;
+      }
+
       try {
         const res = await fetch('/api/validate-key', {
           method: 'POST',
@@ -129,6 +218,23 @@ export default function HomePage() {
           body: JSON.stringify({ key: cleanKey }),
         });
         const data = await res.json();
+
+        if (data.unreachable) {
+          isOnlineRef.current = false;
+          setIsOnline(false);
+          setLastServerCheck(new Date().toLocaleTimeString());
+          clearAllValidationTimeouts();
+          setItems((prev) => {
+            const updated = prev.map((it) =>
+              it.id === itemId
+                ? { ...it, validationStatus: 'idle' as const, issueSummary: undefined, errorMessage: undefined }
+                : it
+            );
+            persistItems(updated);
+            return updated;
+          });
+          return;
+        }
 
         setItems((prev) => {
           const updated = prev.map((it) => {
@@ -145,21 +251,26 @@ export default function HomePage() {
           persistItems(updated);
           return updated;
         });
-      } catch (err: any) {
+      } catch {
+        isOnlineRef.current = false;
+        setIsOnline(false);
+        setLastServerCheck(new Date().toLocaleTimeString());
+        clearAllValidationTimeouts();
         setItems((prev) =>
           prev.map((it) =>
             it.id === itemId
               ? {
                   ...it,
-                  validationStatus: 'invalid',
-                  errorMessage: err.message || 'Validation request failed',
+                  validationStatus: 'idle',
+                  issueSummary: undefined,
+                  errorMessage: undefined,
                 }
               : it
           )
         );
       }
     }, 500);
-  }, [persistItems]);
+  }, [persistItems, clearAllValidationTimeouts]);
 
   // Add Item
   const handleAddItem = () => {
@@ -171,14 +282,14 @@ export default function HomePage() {
       jiraKey: defaultKey,
       description: '',
       date: getTodayDateInTimezone(tz),
-      validationStatus: defaultKey ? 'idle' : 'invalid',
+      validationStatus: isOnlineRef.current ? (defaultKey ? 'idle' : 'invalid') : 'idle',
       logStatus: 'idle',
     };
     const nextItems = [...items, newItem];
     setItems(nextItems);
     persistItems(nextItems);
 
-    if (defaultKey) {
+    if (isOnlineRef.current && defaultKey) {
       validateKey(newItem.id, defaultKey);
     }
   };
@@ -205,6 +316,11 @@ export default function HomePage() {
             updated.errorMessage = undefined;
           }
         }
+        if (field === 'jiraKey' && !isOnlineRef.current) {
+          updated.validationStatus = 'idle';
+          updated.issueSummary = undefined;
+          updated.errorMessage = undefined;
+        }
         return updated;
       }
       return it;
@@ -213,13 +329,14 @@ export default function HomePage() {
     setItems(nextItems);
     persistItems(nextItems);
 
-    if (field === 'jiraKey') {
+    if (field === 'jiraKey' && isOnlineRef.current) {
       validateKey(id, value);
     }
   };
 
   // Log All to Tempo action - posting one by one with live tick marks
   const handleLogToTempo = async () => {
+    if (!isOnlineRef.current) return;
     const unloggedItems = items.filter((it) => it.logStatus !== 'success');
     if (unloggedItems.length === 0) return;
 
@@ -325,6 +442,7 @@ export default function HomePage() {
     });
     setSettings(updated);
     setCurrentDate(getTodayDateInTimezone(updated.timezone || 'Asia/Riyadh'));
+    await checkServerStatus();
   };
 
   // Derived metrics
@@ -393,11 +511,33 @@ export default function HomePage() {
           </div>
 
           <div className="flex items-center gap-3">
-            {/* Server endpoint quick badge */}
-            <div className="hidden md:flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-mono">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              {settings?.jiraBaseUrl ? new URL(settings.jiraBaseUrl).hostname : 'Not configured'}
-            </div>
+            {/* Server endpoint quick badge (clickable for on-demand online check) */}
+            <button
+              type="button"
+              onClick={() => checkServerStatus()}
+              disabled={isCheckingServer}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono transition cursor-pointer disabled:cursor-wait ${
+                isOnline
+                  ? 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                  : 'bg-slate-100/80 text-slate-400 border border-rose-200/70 hover:bg-slate-200/60'
+              }`}
+              title={
+                isCheckingServer
+                  ? 'Checking server connection...'
+                  : isOnline
+                  ? `Connected to ${getServerHostname(settings?.jiraBaseUrl)} — Click to re-check${lastServerCheck ? ` (last checked ${lastServerCheck})` : ''}`
+                  : `Server unreachable (Offline mode) — Click to check connection${lastServerCheck ? ` (last checked ${lastServerCheck})` : ''}`
+              }
+            >
+              {isCheckingServer ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400 shrink-0" />
+              ) : isOnline ? (
+                <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+              ) : (
+                <WifiOff className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+              )}
+              <span>{getServerHostname(settings?.jiraBaseUrl)}</span>
+            </button>
 
             <button
               onClick={() => setIsSettingsOpen(true)}
@@ -471,6 +611,13 @@ export default function HomePage() {
           </div>
 
           <div className="flex items-center gap-3">
+            {!isOnline && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-rose-50 px-2.5 py-1.5 text-xs font-medium text-rose-700 border border-rose-200">
+                <WifiOff className="h-3.5 w-3.5 text-rose-500" />
+                Offline mode — data entry only
+              </span>
+            )}
+
             {logSummary && (
               <span className="text-xs text-slate-600">
                 Logged <strong className="text-emerald-600">{logSummary.successCount}</strong>,{' '}
@@ -481,7 +628,12 @@ export default function HomePage() {
 
             <button
               onClick={handleLogToTempo}
-              disabled={isLogging || unloggedCount === 0}
+              disabled={!isOnline || isLogging || unloggedCount === 0}
+              title={
+                !isOnline
+                  ? 'Logging is disabled in offline mode until the server is back online'
+                  : 'Log pending items to Tempo / Jira'
+              }
               className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700 active:bg-emerald-800 disabled:opacity-40 disabled:cursor-not-allowed transition"
             >
               {isLogging ? (
